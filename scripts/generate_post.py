@@ -145,14 +145,14 @@ def main():
     _, after = tail.split(end, 1)
     index.write_text(before + start + latest + end + after, encoding='utf-8')
 
-    pages = ['', 'top-10-olive-young-skincare-must-buys.html', 'olive-young-tax-refund-and-shopping-guide.html',
-             'korean-skincare-flashcards.html', 'articles.html', 'about.html', 'contact.html', 'privacy.html']
-    pages += ['best-olive-young-korean-sunscreens-guide.html', 'best-olive-young-toner-pads-guide.html', 'kpop-idol-skincare-and-makeup-guide.html'] + ['posts/' + name for name, _ in entries]; lastmods = {u.findtext('{http://www.sitemaps.org/schemas/sitemap/0.9}loc'): u.findtext('{http://www.sitemaps.org/schemas/sitemap/0.9}lastmod') for u in __import__('xml.etree.ElementTree', fromlist=['parse']).parse(ROOT / 'sitemap.xml').getroot() if u.findtext('{http://www.sitemaps.org/schemas/sitemap/0.9}lastmod')}
-    xml = ('<?xml version="1.0" encoding="UTF-8"?>\n'
-           '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
-           + ''.join(f'<url><loc>{BASE}{page}</loc><lastmod>{day.isoformat() if page in ("", "articles.html", rel) else lastmods.get(BASE + page, day.isoformat())}</lastmod></url>\n' for page in pages)
-           + '</urlset>\n')
-    (ROOT / 'sitemap.xml').write_text(xml, encoding='utf-8')
+    try:
+        import add_structured_data, add_related_links, improve_seo, rebuild_sitemap
+        improve_seo.main()
+        add_related_links.main()
+        add_structured_data.main()
+        rebuild_sitemap.main()
+    except Exception as exc:
+        print('SEO blocks not refreshed:', exc)
     try:
         import add_engage
         add_engage.main()
