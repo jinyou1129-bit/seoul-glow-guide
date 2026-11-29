@@ -305,6 +305,7 @@
     var clearBtn = bar.querySelector('.v3-filter-clear');
     var statusEl = bar.querySelector('.v3-filter-status');
     var emptyEl = bar.querySelector('.v3-empty');
+    var legacyCount = root.querySelector('#guide-filter-status');
     var savedOnly = false;
 
     var data = cards.map(function (card) {
@@ -334,6 +335,7 @@
       var filtering = !!q || c !== 'all' || savedOnly;
       clearBtn.hidden = !filtering;
       emptyEl.hidden = shown !== 0;
+      if (legacyCount) legacyCount.hidden = filtering;
       statusEl.textContent = filtering ? shown + ' of ' + data.length + ' guides match' : '';
     }
     input.addEventListener('input', apply);
