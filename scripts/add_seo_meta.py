@@ -4,7 +4,7 @@
 python3 scripts/add_seo_meta.py        # patch every page in place
 Imported by scripts/generate_post.py for newly generated posts.
 """
-from html import escape as esc
+from html import escape as esc, unescape
 from pathlib import Path
 import re
 
@@ -40,6 +40,8 @@ IMAGES = {
     'contact.html': IMG_PRODUCTS,
     'privacy.html': IMG_PRODUCTS,
     'posts/2026-11-19.html': IMG_PRODUCTS,
+    'skincare-after-facial-treatment-guide.html': IMG_SKINCARE,
+    'olive-young-sets-points-and-coupons-guide.html': IMG_SHELF,
 }
 DEFAULT_IMAGE = IMG_PRODUCTS
 
@@ -93,12 +95,14 @@ def patch(rel_name: str, html: str) -> str:
     name = rel_name.split('/')[-1]
 
     title_m = re.search(r'<title>(.*?)</title>', head, re.S)
-    title = title_m.group(1).strip() if title_m else SITE
+    # titles are stored HTML-escaped; unescape once so OG/Twitter titles do not
+    # render a literal "&amp;" (double-escaped) in shares and previews.
+    title = unescape(title_m.group(1).strip()) if title_m else SITE
 
     desc_m = re.search(r'<meta[^>]+name=[\"\']description[\"\'][^>]*>', head, re.I)
     if desc_m:
         value = re.search(r'content=[\"\']([^\"\']*)[\"\']', desc_m.group(0))
-        description = value.group(1) if value else (DESCRIPTIONS.get(rel_name) or DESCRIPTIONS.get(name, ''))
+        description = unescape(value.group(1)) if value else (DESCRIPTIONS.get(rel_name) or DESCRIPTIONS.get(name, ''))
     else:
         description = DESCRIPTIONS.get(rel_name) or DESCRIPTIONS.get(name)
         if not description:

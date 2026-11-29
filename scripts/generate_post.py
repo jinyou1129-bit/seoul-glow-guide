@@ -154,8 +154,10 @@ def main():
     except Exception as exc:
         print('SEO blocks not refreshed:', exc)
     try:
-        import add_engage
+        import add_engage, build_v3, rebuild_rss
         add_engage.main()
+        build_v3.main()
+        rebuild_rss.main()
     except Exception as exc:  # never fail the daily publish over the blocks
         print('engage blocks not refreshed:', exc)
     print('Archive, latest list and sitemap updated')

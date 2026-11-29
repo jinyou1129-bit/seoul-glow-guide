@@ -4,7 +4,7 @@
 python3 scripts/add_engage.py
 Idempotent: everything between the engage markers is rebuilt on every run.
 """
-from html import escape as esc
+from html import escape as esc, unescape
 from pathlib import Path
 import re
 
@@ -12,6 +12,16 @@ ROOT = Path(__file__).resolve().parent.parent
 
 # ordered guide pages used for "Read next" and prev/next (slug, label)
 GUIDES = [
+    ('best-olive-young-moisturizing-creams-guide.html', 'Moisturizers'),
+    ('best-olive-young-serums-and-ampoules-guide.html', 'Serums'),
+    ('best-olive-young-korean-sunscreens-guide.html', 'Sunscreens'),
+    ('best-olive-young-cleansing-oils-and-balms-guide.html', 'Cleansers'),
+    ('best-olive-young-sheet-masks-guide.html', 'Sheet masks'),
+    ('best-olive-young-toner-pads-guide.html', 'Toner pads'),
+    ('best-olive-young-lip-tints-and-makeup-guide.html', 'Makeup'),
+    ('kpop-idol-skincare-and-makeup-guide.html', 'K-pop beauty'),
+    ('skincare-after-facial-treatment-guide.html', 'Aftercare'),
+    ('olive-young-sets-points-and-coupons-guide.html', 'Shop smarter'),
     ('top-10-olive-young-skincare-must-buys.html', 'Product edit'),
     ('olive-young-tax-refund-and-shopping-guide.html', 'Shop smarter'),
     ('korean-skincare-flashcards.html', 'Show to staff'),
@@ -42,11 +52,11 @@ def main() -> None:
         if not path.exists():
             continue
         html = path.read_text(encoding='utf-8')
-        title = re.sub(r'\s*[|\-]\s*Seoul Glow Guide\s*$', '', text_of(html, r'<title>(.*?)</title>'))
+        title = unescape(re.sub(r'\s*[|\-]\s*Seoul Glow Guide\s*$', '', text_of(html, r'<title>(.*?)</title>')))
         pages[rel] = {
             'label': dict(GUIDES).get(rel, 'Checklist'),
             'title': title,
-            'desc': text_of(html, r'<meta name="description" content="([^"]*)"'),
+            'desc': unescape(text_of(html, r'<meta name="description" content="([^"]*)"')),
         }
     order = [r for r, _ in pages.items() if r.startswith('posts/') is False]
     order += [r for r in pages if r.startswith('posts/')]
@@ -85,10 +95,14 @@ def main() -> None:
             END,
         ])
 
-        if '</article>' not in body:
-            print('no </article>, skipped', rel)
+        # Insert once, at the end of the page body: product pages use several
+        # <article> elements for picks, so the first one is not the page end.
+        if '</main>' in body:
+            cut = body.rfind('</main>')
+            body = body[:cut] + block + body[cut:]
+        else:
+            print('no </main>, skipped', rel)
             continue
-        body = body.replace('</article>', block + '</article>', 1)
 
         if rel in dict(GUIDES) or rel.startswith('posts/'):
             save_row = ('<div class="save-row"><button class="save-btn" type="button" aria-pressed="false" '
