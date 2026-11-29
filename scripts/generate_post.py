@@ -119,6 +119,12 @@ def main():
     topic, tip = TOPICS[day.toordinal() % len(TOPICS)]
     heading = f'{topic}: a Seoul shopping checklist'
     posts = ROOT / 'posts'
+    # The topic list rotates, so a heading can repeat months later. Give the repeat
+    # a month marker instead of publishing a second page with the same <title>.
+    already = any(f'<h1>{escape(heading)}</h1>' in f.read_text(encoding='utf-8')
+                  for f in posts.glob('*.html'))
+    if already:
+        heading = f'{heading} ({day.strftime("%B %Y")})'
     posts.mkdir(exist_ok=True)
     rel, body = render_post(day, heading, tip)
     target = ROOT / rel
