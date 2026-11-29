@@ -100,3 +100,6 @@
 
 /* Anchor jumps must clear the sticky "On this page" bar */
 main :is(h2, h3)[id]{scroll-margin-top:88px}
+
+/* Hidden legacy counter while the V3 filter is active */
+#guide-filter-status[hidden]{display:none}
