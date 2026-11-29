@@ -97,3 +97,6 @@
 .table-wrap th{background:#f5f8ef;font-size:.8rem;letter-spacing:.04em;text-transform:uppercase;color:#4f6337}
 .table-wrap tbody tr:last-child td{border-bottom:0}
 .guide .table-wrap caption{text-align:left;padding:.6rem .8rem;font-weight:700;color:#4f6337}
+
+/* Anchor jumps must clear the sticky "On this page" bar */
+main :is(h2, h3)[id]{scroll-margin-top:88px}
