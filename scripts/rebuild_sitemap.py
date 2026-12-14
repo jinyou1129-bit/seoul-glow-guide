@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 
 ROOT = Path(__file__).resolve().parent.parent
 BASE = 'https://jinyou1129-bit.github.io/seoul-glow-guide/'
-SKIP = {'top-k-beauty-products.html'}
+SKIP = {'top-k-beauty-products.html', 'glow-index.html'}
 KST = timezone(timedelta(hours=9))
 TODAY = datetime.now(KST).date().isoformat()
 

@@ -5,7 +5,7 @@ Kept deliberately small: the generator only touches posts/*.html, articles.html,
 the latest-guides block in index.html and sitemap.xml.
 """
 from datetime import datetime, timezone
-from html import escape
+from html import escape, unescape
 from pathlib import Path
 import re
 import sys
@@ -79,7 +79,7 @@ def render_post(day, heading, tip):
     return rel, body
 
 
-def render_archive(entries):
+def render_archive(entries, guides):
     title = 'All guides | Seoul Glow Guide'
     description = ('Every Seoul Glow Guide checklist in one place: Olive Young shopping, tax refund steps, '
                    'K-beauty picks and Korean shopping phrases for visitors.')
@@ -100,8 +100,13 @@ def render_archive(entries):
 <p class="eyebrow">THE ARCHIVE</p>
 <h1>All guides</h1>
 <p>Automated shopping checklists and editorial guides. Check the shelf label and ingredients before buying.</p>
+<h2>Daily shopping checklists</h2>
 <ul>
 {''.join(f'<li><a href="posts/{name}">{title_text}</a> · {name[:-5]}</li>' for name, title_text in entries)}
+</ul>
+<h2>Seoul K-beauty guides ({len(guides)})</h2>
+<ul>
+{''.join(f'<li><a href="{name}">{title_text}</a></li>' for name, title_text in guides)}
 </ul>
 <p><a href="./index.html#guides">Back to the guides →</a></p>
 </article>
@@ -112,6 +117,47 @@ def render_archive(entries):
 </html>
 """
     return body
+
+
+def guide_entries():
+    """Every seasonal guide in the repository root, newest first, for the archive page."""
+    skip = {'index.html', 'about.html', 'advertise.html', 'contact.html', 'privacy.html',
+            'articles.html', 'glow-index.html', 'top-k-beauty-products.html'}
+    out = []
+    for path in sorted(ROOT.glob('*.html'), reverse=True):
+        if not path.is_file() or path.name in skip:
+            continue
+        match = re.search(r'<title>(.*?)</title>', path.read_text(encoding='utf-8'), re.S)
+        if not match:
+            continue
+        title = unescape(match.group(1))
+        title = re.sub(r'\s*[|—–-]\s*Seoul Glow( Guide)?\s*$', '', title).strip()
+        out.append((path.name, title))
+    return out
+
+
+def ensure_markers(html):
+    """Repair the latest-guides markers instead of failing the whole daily publish.
+
+    The homepage once lost <!-- POSTS_START -->/<!-- POSTS_END -->, which made every
+    scheduled run fail for days. If the list is still there, wrap it again.
+    """
+    if html.count('<!-- POSTS_START -->') == 1 and html.count('<!-- POSTS_END -->') == 1:
+        return html
+    if '<!-- POSTS_START -->' in html or '<!-- POSTS_END -->' in html:
+        raise ValueError('Half of the post markers is missing in index.html')
+    opener = '<div id="post-list">'
+    if opener not in html:
+        raise ValueError('Missing unique post markers in index.html and no post list to rebuild them around')
+    return html.replace(opener, opener + '<!-- POSTS_START --><!-- POSTS_END -->', 1)
+
+
+def verify_document(html):
+    if not html.lstrip()[:15].lower().startswith('<!doctype'):
+        raise ValueError('index.html does not start with <!doctype; refusing to publish')
+    for needle in ('</head>', '<header', '<footer', '</html>', '<div class="cards"'):
+        if needle not in html:
+            raise ValueError('index.html lost its ' + needle + ' block; refusing to publish')
 
 
 def main():
@@ -128,6 +174,8 @@ def main():
     posts.mkdir(exist_ok=True)
     rel, body = render_post(day, heading, tip)
     target = ROOT / rel
+    if target.is_dir():
+        raise ValueError(f'refusing to write {rel}: a directory with that name exists')
     if not target.exists():
         target.write_text(patch(rel, body), encoding='utf-8')
         print('Published', rel)
@@ -137,19 +185,20 @@ def main():
         match = re.search(r'<h1>(.*?)</h1>', path.read_text(encoding='utf-8'))
         if match:
             entries.append((path.name, match.group(1)))
-    (ROOT / 'articles.html').write_text(render_archive(entries), encoding='utf-8')
+    guides = guide_entries()
+    (ROOT / 'articles.html').write_text(render_archive(entries, guides), encoding='utf-8')
 
     index = ROOT / 'index.html'
-    html = index.read_text(encoding='utf-8')
+    html = ensure_markers(index.read_text(encoding='utf-8'))
     start, end = '<!-- POSTS_START -->', '<!-- POSTS_END -->'
-    if html.count(start) != 1 or html.count(end) != 1:
-        raise ValueError('Missing unique post markers in index.html')
     latest = '<ul>' + ''.join(
         f'<li><a href="posts/{name}">{title_text}</a> · {name[:-5]}</li>' for name, title_text in entries[:5]
     ) + '</ul>'
     before, tail = html.split(start, 1)
     _, after = tail.split(end, 1)
-    index.write_text(before + start + latest + end + after, encoding='utf-8')
+    rebuilt = before + start + latest + end + after
+    verify_document(rebuilt)
+    index.write_text(rebuilt, encoding='utf-8')
 
     try:
         import add_structured_data, add_related_links, improve_seo, rebuild_sitemap
@@ -168,6 +217,12 @@ def main():
     except Exception as exc:  # never fail the daily publish over the blocks
         print('engage blocks not refreshed:', exc)
     print('Archive, latest list and sitemap updated')
+    try:
+        import check_site
+        if check_site.main() != 0:
+            raise SystemExit('site check failed; fix the problems before the next publish')
+    except ImportError:
+        pass
 
 
 if __name__ == '__main__':
