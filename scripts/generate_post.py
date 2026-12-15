@@ -268,6 +268,49 @@ def main():
     except ImportError:
         pass
     verify_feed()
+    publish_from_ci()
+
+
+def publish_from_ci():
+    """Commit and push here when the run is in GitHub Actions, with a rebase retry.
+
+    The hourly external publisher moves main during the run, so the workflow's own
+    `git push` fails with 'fetch first' and the whole run turns red. Pushing from here
+    (the step that follows then finds a clean index) survives that race, and it also
+    commits rss.xml, which the workflow's git add list leaves out. Outside Actions this
+    does nothing, so local runs never push.
+    """
+    import os
+    import subprocess
+    import time
+    if os.environ.get('GITHUB_ACTIONS') != 'true':
+        return
+    ident = ['-c', 'user.name=github-actions[bot]',
+             '-c', 'user.email=41898282+github-actions[bot]@users.noreply.github.com']
+
+    def git(*args):
+        return subprocess.run(['git', *ident, *args], cwd=ROOT, capture_output=True, text=True)
+
+    git('add', '-A')
+    if git('diff', '--cached', '--quiet').returncode == 0:
+        print('Nothing to publish from this run.')
+        return
+    git('commit', '-m', 'Publish daily shopping checklist')
+    last = ''
+    for attempt in range(3):
+        push = git('push', 'origin', 'HEAD:main')
+        if push.returncode == 0:
+            print('Pushed the daily checklist on attempt', attempt + 1)
+            return
+        last = push.stderr
+        time.sleep(5 + attempt * 5)
+        git('fetch', 'origin', 'main')
+        rebase = git('rebase', 'origin/main')
+        if rebase.returncode != 0:
+            git('rebase', '--abort')
+            last = rebase.stderr
+            break
+    raise SystemExit('could not push the daily checklist: ' + last.strip()[:400])
 
 
 if __name__ == '__main__':
