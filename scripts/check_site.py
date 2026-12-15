@@ -31,7 +31,8 @@ def fail(msg):
 def main():
     pages = sorted(p.name for p in ROOT.glob('*.html') if p.is_file())
     guides = [n for n in pages if n not in INFRA and n not in SKIP]
-    known = set(pages) | INFRA
+    posts = sorted(p.name for p in (ROOT / 'posts').glob('*.html') if p.is_file())
+    known = set(pages) | set(posts) | {f'posts/{n}' for n in posts} | INFRA
 
     for p in ROOT.iterdir():
         if p.is_dir() and p.name.endswith('.html') and not p.name.startswith('.'):

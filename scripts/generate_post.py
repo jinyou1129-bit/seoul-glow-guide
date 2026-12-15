@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from html import escape, unescape
 from pathlib import Path
 import re
+import shutil
 import sys
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -160,7 +161,50 @@ def verify_document(html):
             raise ValueError('index.html lost its ' + needle + ' block; refusing to publish')
 
 
+def post_files():
+    """post files only: an external publisher sometimes leaves `name.html/name.html` folders,
+    and reading one of those as a file is what stopped the daily publish for five days."""
+    return [p for p in (ROOT / 'posts').glob('*.html') if p.is_file()]
+
+
+def flatten_nested():
+    """Turn `name.html/name.html` folders back into pages before anything reads posts/."""
+    for path in [p for p in ROOT.rglob('*.html') if p.is_dir() and '.git' not in p.parts]:
+        file_at_name = path.parent / path.name
+        inner = next((p for p in sorted(path.rglob(path.name)) if p.is_file()), None)
+        if inner is not None:
+            text = inner.read_text(encoding='utf-8', errors='ignore')
+            temp = path.parent / (path.name + '.tmpdir')
+            path.rename(temp)
+            file_at_name.write_text(text, encoding='utf-8')
+            shutil.rmtree(temp)
+            print('Flattened nested page folder:', path)
+        elif not any(p.is_file() for p in path.rglob('*')):
+            shutil.rmtree(path)
+            print('Removed empty page folder:', path)
+
+
+def verify_feed():
+    """rss.xml must stay a parseable feed with items; a lost XML root broke runs before."""
+    import xml.etree.ElementTree as ET
+    feed = ROOT / 'rss.xml'
+    try:
+        root = ET.parse(feed).getroot()
+    except Exception as exc:
+        import rebuild_rss
+        rebuild_rss.main()
+        root = ET.parse(feed).getroot()
+        print('rss.xml rebuilt after a parse error:', exc)
+    if root.tag != 'rss' or root.find('channel') is None:
+        import rebuild_rss
+        rebuild_rss.main()
+        root = ET.parse(feed).getroot()
+    if root.find('channel/item') is None:
+        raise ValueError('rss.xml has no items after a rebuild')
+
+
 def main():
+    flatten_nested()
     day = datetime.now(timezone.utc).date()
     topic, tip = TOPICS[day.toordinal() % len(TOPICS)]
     heading = f'{topic}: a Seoul shopping checklist'
@@ -168,7 +212,7 @@ def main():
     # The topic list rotates, so a heading can repeat months later. Give the repeat
     # a month marker instead of publishing a second page with the same <title>.
     already = any(f'<h1>{escape(heading)}</h1>' in f.read_text(encoding='utf-8')
-                  for f in posts.glob('*.html'))
+                  for f in post_files())
     if already:
         heading = f'{heading} ({day.strftime("%B %Y")})'
     posts.mkdir(exist_ok=True)
@@ -181,7 +225,7 @@ def main():
         print('Published', rel)
 
     entries = []
-    for path in sorted(posts.glob('*.html'), reverse=True):
+    for path in sorted(post_files(), reverse=True):
         match = re.search(r'<h1>(.*?)</h1>', path.read_text(encoding='utf-8'))
         if match:
             entries.append((path.name, match.group(1)))
@@ -223,6 +267,7 @@ def main():
             raise SystemExit('site check failed; fix the problems before the next publish')
     except ImportError:
         pass
+    verify_feed()
 
 
 if __name__ == '__main__':

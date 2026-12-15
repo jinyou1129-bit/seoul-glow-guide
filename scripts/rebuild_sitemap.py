@@ -27,9 +27,9 @@ def lastmod(name):
 
 
 def main():
-    pages = [p.name for p in sorted(ROOT.glob('*.html')) if p.name not in SKIP]
+    pages = [p.name for p in sorted(ROOT.glob('*.html')) if p.is_file() and p.name not in SKIP]
     pages.sort(key=lambda n: (n != 'index.html', n))
-    pages += [f'posts/{p.name}' for p in sorted((ROOT / 'posts').glob('*.html'))]
+    pages += [f'posts/{p.name}' for p in sorted((ROOT / 'posts').glob('*.html')) if p.is_file()]
     rows = []
     for name in pages:
         loc = BASE if name == 'index.html' else BASE + name
