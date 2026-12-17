@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
-"""Rebuild Seoul Glow Guide index.html (and the archive) from the last intact revision.
+"""Rebuild Seoul Glow Guide index.html from the last intact revision.
 
-Between 2026-12-11 01:33 (4d6301b) and the next commit the homepage lost its guide
-grid, its `<!-- POSTS_START -->` markers and most of its cards, so the daily
-generator raised "Missing unique post markers" and stopped publishing for three days.
+The hourly external publisher sometimes overwrites index.html with a fragment that
+loses the guide card grid, the `<!-- POSTS_START -->` / `<!-- POSTS_END -->` markers
+and everything after the navigation (2026-12-11 and again 2026-12-17). The daily
+generator can no longer publish in that state, so this script puts the page back
+together from a known-good document:
 
-This script rebuilds the page from that revision:
-  * drops the stray `</title></head>` left at the end of the document
+  * starts from scripts/index_base.html (stored copy, works on a depth-1 Actions
+    checkout) or `git show <commit>:index.html` when a commit is given
+  * drops whatever the external publisher appended after `</html>`
+  * keeps every card whose target page exists (dedupe, no dead links) and adds a
+    card for every guide page that has none yet
   * rebuilds the FAQ structured data from the visible FAQ accordion
-  * rebuilds the guide card grid from the pages that exist (dedupe, no dead links)
+  * rebuilds the ItemList structured data from the card list
   * rebuilds the "latest guides" list between the POSTS_START/POSTS_END markers
-  * rebuilds the ItemList structured data
 
 Run: python3 scripts/repair_index.py [<good-commit>]
 """
@@ -23,10 +27,15 @@ import sys
 
 ROOT = Path(__file__).resolve().parent.parent
 BASE = 'https://jinyou1129-bit.github.io/seoul-glow-guide/'
-BASE_COMMIT = sys.argv[1] if len(sys.argv) > 1 else '4d6301b'
+BASE_COMMIT = sys.argv[1] if len(sys.argv) > 1 else 'f7ccab4'
+# Stored copy of the last intact homepage (2026-12-17 07:02, commit f7ccab4).
+# The Actions runner checks out with depth 1, so `git show <old commit>:index.html`
+# is not available there; this file is.
+BASE_FILE = ROOT / 'scripts' / 'index_base.html'
 INFRA = {'index.html', 'about.html', 'advertise.html', 'contact.html', 'privacy.html',
          'articles.html', 'glow-index.html', 'top-k-beauty-products.html'}
 MARK_A, MARK_B = '<!-- POSTS_START -->', '<!-- POSTS_END -->'
+GRID_OPEN = '<div class="cards" id="glowGuideCards">'
 
 CATEGORY = (
     ('suncare', ('sunscreen', 'sun-care', 'spf', 'sun-')),
@@ -138,38 +147,60 @@ def item_list_jsonld(pages):
 def post_entries():
     entries = []
     for path in sorted((ROOT / 'posts').glob('*.html'), reverse=True):
-        m = re.search(r'<h1>(.*?)</h1>', path.read_text(encoding='utf-8'))
+        if not path.is_file():
+            continue
+        m = re.search(r'<h1>(.*?)</h1>', path.read_text(encoding='utf-8', errors='ignore'))
         if m:
             entries.append((path.name, unescape(m.group(1)).strip()))
     return entries
 
 
-def main():
+def base_document(commit=None):
+    """A complete homepage to rebuild from: the given commit if history has it,
+    else the stored copy scripts/index_base.html."""
+    if commit:
+        text = git('show', f'{commit}:index.html')
+        if text.lstrip()[:15].lower().startswith('<!doctype') and '</html>' in text:
+            return text
+    if BASE_FILE.is_file():
+        text = BASE_FILE.read_text(encoding='utf-8')
+        if text.lstrip()[:15].lower().startswith('<!doctype') and '</html>' in text:
+            return text
+    raise SystemExit('no usable base homepage: neither git history nor scripts/index_base.html')
+
+
+def rebuild(commit=None):
+    """Return the repaired homepage document without writing it."""
     pages = guide_pages()
-    html = git('show', f'{BASE_COMMIT}:index.html')
-    if not html.lstrip().lower().startswith('<!doctype'):
-        raise SystemExit(f'{BASE_COMMIT}:index.html is not a full document')
-    # 1. stray closing tags left at the end of the file
+    html = base_document(commit)
+    # drop everything the external publisher appended after </html></html>
+    end = html.find('</html>')
+    if end != -1:
+        html = html[:end + len('</html>')].rstrip() + '\n'
+    # stray closing tags left at the end of the file
     html = re.sub(r'</html>\s*</title>\s*</head>\s*$', '</html>\n', html)
     if not html.rstrip().endswith('</html>'):
         raise SystemExit('unexpected document ending; inspect before rebuilding')
 
-    # 2. rebuild the card grid
-    grid_start = html.find('<div class="cards" id="glowGuideCards">')
+    # 1. rebuild the card grid
+    grid_start = html.find(GRID_OPEN)
     if grid_start == -1:
         raise SystemExit('no guide card grid in the base document')
-    grid_open_end = grid_start + len('<div class="cards" id="glowGuideCards">')
+    grid_open_end = grid_start + len(GRID_OPEN)
     load_more = html.find('id="loadMoreGlowBtn"', grid_open_end)
     cards_end = html.rfind('</div>', grid_open_end, load_more) if load_more != -1 else -1
     if cards_end == -1:
         raise SystemExit('could not find the end of the card grid')
-    segment = html[grid_open_end:cards_end]
     existing, seen = [], set()
-    for block in re.findall(r'<a class="card".*?</a>', segment, re.S):
+    for block in re.findall(r'<a class="card".*?</a>', html, re.S):
+        if 'All Seoul Glow Guides' in block:      # archive card is appended last
+            continue
+        # a doubled opener left by the external publisher:
+        #   <a class="card" data-guide-category="suncare" <a class="card" ...
+        if block.count('<a class="card"') > 1:
+            block = block[block.rfind('<a class="card"'):]
         m = re.search(r'href="(?:\./)?([^"]+\.html)"', block)
         if not m or m.group(1) in seen or not (ROOT / m.group(1)).is_file():
-            continue
-        if 'All Seoul Glow Guides' in block:      # archive card is appended last
             continue
         seen.add(m.group(1))
         existing.append(block)
@@ -182,21 +213,23 @@ def main():
                     '<p>Every checklist and guide on the site, newest first.</p>'
                     '<b>Browse all guides &rarr;</b></a>')
     new_cards = '\n' + '\n'.join([card(n) for n in added] + existing + [archive_card]) + '\n'
-    html = html[:grid_open_end] + new_cards + html[cards_end:]
+    # cards stuck outside the grid container would double a link once the grid is
+    # rebuilt from every page, so take them out of the head and tail as well
+    prefix = re.sub(r'<a class="card".*?</a>\s*', '', html[:grid_start], flags=re.S)
+    suffix = re.sub(r'<a class="card".*?</a>\s*', '', html[cards_end + len('</div>'):], flags=re.S)
+    html = prefix + GRID_OPEN + new_cards + '</div>' + suffix
 
-    # 2b. a <style> block written from a JS template kept literal \\n escapes
+    # 2. a <style> block written from a JS template kept literal \n escapes
     def unescape_style(m):
         return '<style>' + m.group(1).replace('\\n', '\n') + '</style>'
     html = re.sub(r'<style>(.*?)</style>', unescape_style, html, flags=re.S)
 
     # 3. structured data: FAQ from the visible accordion, ItemList from the cards
     blocks = list(re.finditer(r'<script type="application/ld\+json">.*?</script>', html, re.S))
-    fixed = []
     for m in blocks:
         body = m.group(0)
         try:
             json.loads(re.sub(r'^<script[^>]*>|</script>$', '', body, flags=re.S))
-            fixed.append(body)
             continue
         except json.JSONDecodeError:
             pass
@@ -221,9 +254,15 @@ def main():
     _old, after = tail.split(MARK_B, 1)
     html = before + MARK_A + latest + MARK_B + after
 
-    (ROOT / 'index.html').write_text(html, encoding='utf-8')
     print(f'index.html: {len(added)} new cards + {len(existing)} existing = {len(added) + len(existing)} guides')
-    return len(pages)
+    return html
+
+
+def main():
+    html = rebuild(BASE_COMMIT if BASE_COMMIT else None)
+    (ROOT / 'index.html').write_text(html, encoding='utf-8')
+    print('index.html rebuilt:', len(html), 'bytes')
+    return len(html)
 
 
 if __name__ == '__main__':

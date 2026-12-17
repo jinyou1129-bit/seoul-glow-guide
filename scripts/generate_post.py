@@ -137,20 +137,36 @@ def guide_entries():
     return out
 
 
-def ensure_markers(html):
-    """Repair the latest-guides markers instead of failing the whole daily publish.
+def document_ok(html):
+    """Is this index.html a complete page, not the external publisher's truncated fragment?"""
+    return (html.lstrip()[:15].lower().startswith('<!doctype')
+            and html.count('<!-- POSTS_START -->') == 1
+            and html.count('<!-- POSTS_END -->') == 1
+            and '</html>' in html and '<footer' in html and '<header' in html
+            and '<div class="cards" id="glowGuideCards">' in html)
 
-    The homepage once lost <!-- POSTS_START -->/<!-- POSTS_END -->, which made every
-    scheduled run fail for days. If the list is still there, wrap it again.
+
+def heal_homepage(path):
+    """Rebuild a truncated index.html instead of failing the daily publish.
+
+    An external publisher with the account's GitHub token rewrites the homepage from its
+    own copy now and then, leaving a fragment with no guide card grid and no
+    <!-- POSTS_START -->/<!-- POSTS_END --> markers; that made the 2026-12-17 scheduled
+    run die with "Missing unique post markers in index.html". The stored base document
+    (scripts/index_base.html) plus every existing guide page is enough to put the page
+    back together, then the normal latest-guides update continues.
     """
-    if html.count('<!-- POSTS_START -->') == 1 and html.count('<!-- POSTS_END -->') == 1:
+    html = path.read_text(encoding='utf-8')
+    if document_ok(html):
         return html
-    if '<!-- POSTS_START -->' in html or '<!-- POSTS_END -->' in html:
-        raise ValueError('Half of the post markers is missing in index.html')
-    opener = '<div id="post-list">'
-    if opener not in html:
-        raise ValueError('Missing unique post markers in index.html and no post list to rebuild them around')
-    return html.replace(opener, opener + '<!-- POSTS_START --><!-- POSTS_END -->', 1)
+    import repair_index
+    fixed = repair_index.rebuild()
+    if not document_ok(fixed):
+        raise ValueError('could not rebuild index.html into a complete page with post markers')
+    verify_document(fixed)
+    path.write_text(fixed, encoding='utf-8')
+    print('Healed index.html: rebuilt the page from scripts/index_base.html,', len(fixed), 'bytes')
+    return fixed
 
 
 def verify_document(html):
@@ -233,7 +249,7 @@ def main():
     (ROOT / 'articles.html').write_text(render_archive(entries, guides), encoding='utf-8')
 
     index = ROOT / 'index.html'
-    html = ensure_markers(index.read_text(encoding='utf-8'))
+    html = heal_homepage(index)
     start, end = '<!-- POSTS_START -->', '<!-- POSTS_END -->'
     latest = '<ul>' + ''.join(
         f'<li><a href="posts/{name}">{title_text}</a> · {name[:-5]}</li>' for name, title_text in entries[:5]
