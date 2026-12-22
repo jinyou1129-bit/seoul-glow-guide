@@ -151,7 +151,8 @@ def apply_file(path):
 
 def main():
     changed = 0
-    for path in sorted(ROOT.glob('*.html')) + sorted((ROOT / 'posts').glob('*.html')):
+    for path in ([p for p in sorted(ROOT.glob('*.html')) if p.is_file()]
+                 + [p for p in sorted((ROOT / 'posts').glob('*.html')) if p.is_file()]):
         changed += bool(apply_file(path))
     print(f'structured data written to {changed} pages')
 

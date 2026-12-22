@@ -145,7 +145,8 @@ def title_shorten(html, name):
 
 def main():
     changed, retitled = 0, []
-    paths = sorted(ROOT.glob('*.html')) + sorted((ROOT / 'posts').glob('*.html'))
+    paths = ([p for p in sorted(ROOT.glob('*.html')) if p.is_file()]
+             + [p for p in sorted((ROOT / 'posts').glob('*.html')) if p.is_file()])
     for path in paths:
         rel = path.relative_to(ROOT).as_posix()
         if rel.split('/')[-1] in SKIP:

@@ -91,6 +91,8 @@ def main():
             if name not in listed:
                 fail(f'sitemap.xml is missing {name}')
         for post in sorted((ROOT / 'posts').glob('*.html')):
+            if not post.is_file():
+                continue
             if post.name not in listed:
                 fail(f'sitemap.xml is missing posts/{post.name}')
     except ET.ParseError as exc:

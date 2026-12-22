@@ -117,7 +117,8 @@ def patch(rel_name: str, html: str) -> str:
 
 
 def main() -> None:
-    pages = sorted(ROOT.glob('*.html')) + sorted((ROOT / 'posts').glob('*.html'))
+    pages = ([p for p in sorted(ROOT.glob('*.html')) if p.is_file()]
+             + [p for p in sorted((ROOT / 'posts').glob('*.html')) if p.is_file()])
     changed = 0
     for path in pages:
         rel = path.relative_to(ROOT).as_posix()

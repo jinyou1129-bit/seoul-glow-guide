@@ -128,7 +128,7 @@ def main():
         ok_t, ok_c = apply_page(path, slug, d)
         done.append(f'{slug} (top:{ok_t} checklist:{ok_c})')
     for path in sorted(ROOT.glob('*.html')):
-        if path.name in SKIP or path.stem in v3_data.PAGES:
+        if not path.is_file() or path.name in SKIP or path.stem in v3_data.PAGES:
             continue
         text = path.read_text(encoding='utf-8')
         if '<h1' not in text or '</main>' not in text:

@@ -47,7 +47,7 @@ def prefix_of(rel: str) -> str:
 
 def main() -> None:
     pages = {}
-    for rel in [r for r, _ in GUIDES] + [p.relative_to(ROOT).as_posix() for p in sorted((ROOT / 'posts').glob('*.html'))]:
+    for rel in [r for r, _ in GUIDES] + [p.relative_to(ROOT).as_posix() for p in sorted((ROOT / 'posts').glob('*.html')) if p.is_file()]:
         path = ROOT / rel
         if not path.exists():
             continue

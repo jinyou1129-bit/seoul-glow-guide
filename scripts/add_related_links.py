@@ -25,8 +25,8 @@ def tokens(text):
 
 
 def main():
-    pages = [p for p in sorted(ROOT.glob('*.html')) if p.name not in NON_ARTICLE]
-    pages += [p for p in sorted((ROOT / 'posts').glob('*.html'))]
+    pages = [p for p in sorted(ROOT.glob('*.html')) if p.is_file() and p.name not in NON_ARTICLE]
+    pages += [p for p in sorted((ROOT / 'posts').glob('*.html')) if p.is_file()]
     info = {}
     for p in pages:
         s = p.read_text(encoding='utf-8')

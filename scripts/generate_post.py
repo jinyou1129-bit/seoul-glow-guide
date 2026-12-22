@@ -7,6 +7,7 @@ the latest-guides block in index.html and sitemap.xml.
 from datetime import datetime, timezone
 from html import escape, unescape
 from pathlib import Path
+import importlib
 import re
 import shutil
 import sys
@@ -146,6 +147,33 @@ def document_ok(html):
             and '<div class="cards" id="glowGuideCards">' in html)
 
 
+def home_complete(html):
+    """document_ok plus a card for every guide page on disk.
+
+    The hourly external publisher adds new guide pages and appends a small script to
+    index.html for the card. When that script lands after </html> (or the page was
+    written as a fragment), the grid misses guides, so a rebuild is due.
+    """
+    if not document_ok(html):
+        return False
+    import repair_index
+    for name in repair_index.guide_pages():
+        if f'href="{name}"' not in html:
+            return False
+    return True
+
+
+def strip_after_html(html):
+    """Drop whatever the external publisher appended after the document's </html>."""
+    end = html.find('</html>')
+    if end == -1:
+        return html, False
+    keep = html[:end + len('</html>')]
+    if html[end + len('</html>'):].strip():
+        return keep.rstrip() + '\n', True
+    return html, False
+
+
 def heal_homepage(path):
     """Rebuild a truncated index.html instead of failing the daily publish.
 
@@ -157,16 +185,22 @@ def heal_homepage(path):
     back together, then the normal latest-guides update continues.
     """
     html = path.read_text(encoding='utf-8')
-    if document_ok(html):
-        return html
-    import repair_index
-    fixed = repair_index.rebuild()
-    if not document_ok(fixed):
-        raise ValueError('could not rebuild index.html into a complete page with post markers')
-    verify_document(fixed)
-    path.write_text(fixed, encoding='utf-8')
-    print('Healed index.html: rebuilt the page from scripts/index_base.html,', len(fixed), 'bytes')
-    return fixed
+    if not home_complete(html):
+        import repair_index
+        fixed = repair_index.rebuild()
+        if not document_ok(fixed):
+            raise ValueError('could not rebuild index.html into a complete page with post markers')
+        verify_document(fixed)
+        path.write_text(fixed, encoding='utf-8')
+        print('Healed index.html: rebuilt the page from scripts/index_base.html,', len(fixed), 'bytes')
+        return fixed
+    trimmed, cut = strip_after_html(html)
+    if cut:
+        verify_document(trimmed)
+        path.write_text(trimmed, encoding='utf-8')
+        print('Trimmed content appended after </html> in index.html')
+        return trimmed
+    return html
 
 
 def verify_document(html):
@@ -184,20 +218,58 @@ def post_files():
 
 
 def flatten_nested():
-    """Turn `name.html/name.html` folders back into pages before anything reads posts/."""
-    for path in [p for p in ROOT.rglob('*.html') if p.is_dir() and '.git' not in p.parts]:
-        file_at_name = path.parent / path.name
-        inner = next((p for p in sorted(path.rglob(path.name)) if p.is_file()), None)
-        if inner is not None:
-            text = inner.read_text(encoding='utf-8', errors='ignore')
-            temp = path.parent / (path.name + '.tmpdir')
-            path.rename(temp)
-            file_at_name.write_text(text, encoding='utf-8')
-            shutil.rmtree(temp)
-            print('Flattened nested page folder:', path)
-        elif not any(p.is_file() for p in path.rglob('*')):
+    """Turn `name.html/...` folders back into pages before anything reads the site.
+
+    The external publisher sometimes writes a page as a folder: `name.html/name.html`
+    (fixed on the 2026-12-20..22 runs) and also `folder.html/other-name.html` (the
+    `seoul-lip-makeup-removal-shopping-guide.html/` leftover that kept every daily run
+    red from 2026-12-21 because its inner file has a different name). Move each inner
+    page out to the folder's parent where the site serves it. If a complete page with
+    that name already exists there, the folder is a stray duplicate: drop it.
+    """
+    for path in sorted([p for p in ROOT.rglob('*.html') if p.is_dir() and '.git' not in p.parts]):
+        if not path.exists():
+            continue
+        inner = [p for p in sorted(path.rglob('*.html')) if p.is_file()]
+        if not inner:
             shutil.rmtree(path)
             print('Removed empty page folder:', path)
+            continue
+        dest_dir = path.parent
+        temp = dest_dir / (path.name + '.tmpdir')
+        path.rename(temp)
+        for src in [p for p in sorted(temp.rglob('*.html')) if p.is_file()]:
+            dest = dest_dir / src.name
+            text = src.read_text(encoding='utf-8', errors='ignore')
+            if dest.is_file():
+                live = dest.read_text(encoding='utf-8', errors='ignore')
+                if '</html>' in live and '<title>' in live:
+                    print('Removed duplicate nested page folder:', path, '(page already at', dest.name + ')')
+                    continue
+            dest.write_text(text, encoding='utf-8')
+            print('Flattened nested page folder:', dest)
+        shutil.rmtree(temp, ignore_errors=True)
+
+
+def heal_truncated_pages():
+    """Fix pages whose closing </html> was cut off by the external publisher.
+
+    seoul-color-correcting-makeup-shopping-guide.html (committed 2026-12-20) ends with
+    `</body></html` and no `>`; that single missing character failed three daily runs.
+    """
+    files = [p for p in sorted(ROOT.glob('*.html')) if p.is_file()] + post_files()
+    for path in files:
+        html = path.read_text(encoding='utf-8', errors='ignore')
+        if '</html>' in html:
+            continue
+        if re.search(r'</html\s*$', html):
+            fixed = re.sub(r'</html\s*$', '</html>\n', html)
+        elif html.rstrip().endswith('</body>'):
+            fixed = html.rstrip() + '\n</html>\n'
+        else:
+            continue
+        path.write_text(fixed, encoding='utf-8')
+        print('Healed truncated closing tag:', path.relative_to(ROOT).as_posix())
 
 
 def verify_feed():
@@ -221,6 +293,7 @@ def verify_feed():
 
 def main():
     flatten_nested()
+    heal_truncated_pages()
     day = datetime.now(timezone.utc).date()
     topic, tip = TOPICS[day.toordinal() % len(TOPICS)]
     heading = f'{topic}: a Seoul shopping checklist'
@@ -260,22 +333,19 @@ def main():
     verify_document(rebuilt)
     index.write_text(rebuilt, encoding='utf-8')
 
-    try:
-        import add_structured_data, add_related_links, improve_seo, rebuild_sitemap
-        improve_seo.main()
-        add_related_links.main()
-        add_structured_data.main()
-        rebuild_sitemap.main()
-    except Exception as exc:
-        print('SEO blocks not refreshed:', exc)
-    try:
-        import add_engage, build_v3, rebuild_rss, submit_indexnow
-        add_engage.main()
-        build_v3.main()
-        rebuild_rss.main()
-        submit_indexnow.main()
-    except Exception as exc:  # never fail the daily publish over the blocks
-        print('engage blocks not refreshed:', exc)
+    # Each block runs on its own: one failure (e.g. the stray *.html folder made
+    # improve_seo read a directory) used to skip rebuild_sitemap behind it and the
+    # check then reported every new guide as "sitemap.xml is missing ...".
+    for module_name in ('improve_seo', 'add_related_links', 'add_structured_data', 'rebuild_sitemap'):
+        try:
+            importlib.import_module(module_name).main()
+        except Exception as exc:
+            print(f'{module_name} not refreshed:', exc)
+    for module_name in ('add_engage', 'build_v3', 'rebuild_rss', 'submit_indexnow'):
+        try:
+            importlib.import_module(module_name).main()
+        except Exception as exc:  # never fail the daily publish over the blocks
+            print(f'{module_name} not refreshed:', exc)
     print('Archive, latest list and sitemap updated')
     try:
         import check_site
